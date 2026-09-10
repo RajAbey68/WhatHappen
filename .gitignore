@@ -51,3 +51,6 @@ vendor/*/node_modules/
 
 # Local review and verification artifacts
 /work/
+
+# RAG vector data — generated artifact, not source
+data/
