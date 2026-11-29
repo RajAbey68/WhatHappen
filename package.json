@@ -2,6 +2,7 @@
   "name": "whatsapp-analyzer",
   "version": "1.0.1",
   "private": true,
+  "allowScripts": ["sharp", "@tailwindcss/oxide", "next", "esbuild", "turbo"],
   "scripts": {
     "dev": "next dev",
     "build": "next build",
