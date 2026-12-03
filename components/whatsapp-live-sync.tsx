@@ -35,6 +35,7 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
   const [sendTo, setSendTo] = useState('')
   const [sendText, setSendText] = useState('')
   const [sending, setSending] = useState(false)
+  const [sendDisabled, setSendDisabled] = useState(false)
   const [queued, setQueued] = useState(0)
 
   const refresh = useCallback(async () => {
@@ -63,7 +64,9 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
         const o = await fetch(`/api/whatsapp-send?projectId=${selectedProject.id}`, {
           headers: { ...(await projectAuthHeaders(selectedProject.id)) },
         })
-        if (o.ok) {
+        if (o.status === 403) {
+          setSendDisabled(true)
+        } else if (o.ok) {
           const od = await o.json()
           setQueued((od.rows ?? []).filter((r: { status: string }) => r.status === 'pending' || r.status === 'sending').length)
         }
@@ -131,6 +134,7 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
         refresh()
       } else {
         const err = await res.json().catch(() => ({}))
+        if (res.status === 403) setSendDisabled(true)
         alert(err.error ?? 'Send queue failed.')
       }
     } finally {
@@ -222,7 +226,11 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
 
         <div className="border-t pt-4 space-y-2">
           <p className="text-sm font-medium">Send a task message{queued > 0 ? ` (${queued} queued)` : ''}</p>
-          <p className="text-xs text-slate-500">Queued on the sync number and sent by the live worker. Waits safely when offline.</p>
+          <p className="text-xs text-slate-500">
+            {sendDisabled
+              ? 'Outbound sending is disabled on this deployment (read-only by default).'
+              : 'Queued on the sync number and sent by the live worker. Waits safely when offline.'}
+          </p>
           <input
             className="w-full rounded-md border p-2 text-sm"
             placeholder="To: +447359857860 or group JID…"
@@ -237,7 +245,7 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
             value={sendText}
             onChange={(e) => setSendText(e.target.value)}
           />
-          <Button onClick={queueSend} disabled={!sendTo.trim() || !sendText.trim() || sending}>
+          <Button onClick={queueSend} disabled={sendDisabled || !sendTo.trim() || !sendText.trim() || sending}>
             <Send className="h-4 w-4 mr-2" />
             {sending ? 'Queueing…' : 'Queue send'}
           </Button>

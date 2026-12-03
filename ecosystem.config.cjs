@@ -28,6 +28,8 @@ module.exports = {
         // sessions on one number cause login conflicts); UK trade +447733393956
         // is for partnership inquiries, not sync.
         WHATSAPP_PHONE_NUMBER: "447359857860",
+        // R6: outbound sending is OFF by default. Only the exact string "true" enables it.
+        WHATHAPPEN_SEND_ENABLED: "false",
         // Optional immediate-forward triple (all three or none; unset = buffer-only,
         // dashboard Sync button flushes on demand):
         // WHATHAPPEN_WEBHOOK_URL: "http://127.0.0.1:3000/api/process-whatsapp-complete",
