@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
 import { startOutboxDrain } from "../lib/whatsapp-live/outbox-drain.mjs";
+import { runHeartbeat, HEARTBEAT_INTERVAL_MS } from "../lib/whatsapp-live/heartbeat.mjs";
 import { requireProjectId, bufferRow, BUFFER_CONFLICT, STATE_CONFLICT } from "../lib/whatsapp-live/worker-config.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -90,24 +91,14 @@ manager.setMessageHandler(async (m) => {
   }
 });
 
-async function heartbeat() {
-  try {
-    const s = manager.getStatus();
-    for (const sess of s.sessions) {
-      await supabase.from("whatsapp_sync_state").upsert({
-        project_id: PROJECT_ID, session_id: sess.id, phone: sess.phone, status: sess.status,
-        groups: manager.getGroups(sess.id).map((g) => ({ jid: g.jid, name: g.name, memberCount: g.memberCount })),
-        updated_at: new Date().toISOString(),
-      }, { onConflict: STATE_CONFLICT });
-    }
-  } catch (e) { console.error("[live-sync] heartbeat:", e.message); }
-}
+const heartbeat = () => runHeartbeat({ supabase, manager, projectId: PROJECT_ID, conflict: STATE_CONFLICT });
 
 process.on("SIGTERM", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
 
 await manager.init();
-setInterval(heartbeat, 30_000);
+heartbeat();
+setInterval(heartbeat, HEARTBEAT_INTERVAL_MS);
 // R6: send path is OFF unless WHATHAPPEN_SEND_ENABLED === "true" (exact).
 const outboxTimer = startOutboxDrain({ supabase, manager, projectId: PROJECT_ID });
 console.log("[live-sync] started. Forward:", FORWARD ? "on" : "buffer-only", "| Send:", outboxTimer ? "ENABLED" : "off");

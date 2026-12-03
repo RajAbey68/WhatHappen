@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceClient } from '@/lib/auth'
+import { workerHealth, STALE_AFTER_MS } from '@/lib/whatsapp-live/heartbeat.mjs'
 import { PROJECT_TOKEN_HEADER, isAuthBypassed, isValidProjectId, requireProjectAccess } from '@/lib/api-auth'
 
 export const maxDuration = 120
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
   const supabase = getServiceClient()
   const [{ data: state }, { data: recent }] = await Promise.all([
     supabase.from('whatsapp_sync_state')
-      .select('session_id, phone, status, last_seen_at, groups, locked_out_until, updated_at')
+      .select('session_id, phone, status, last_seen_at, last_heartbeat_at, groups, locked_out_until, updated_at')
       .eq('project_id', projectId), // R5: never list other projects' workers
     supabase.from('whatsapp_live_buffer')
       .select('remote_jid, group_name, is_group, occurred_at')
@@ -49,7 +50,11 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.json({
-    workers: state ?? [],
+    // R2: staleness is computed here, at read time, from last_heartbeat_at (stale after STALE_AFTER_MS).
+    // Auth is the same project gate as above (project token or bearer + requireProjectAccess).
+    staleAfterSeconds: STALE_AFTER_MS / 1000,
+    live: (state ?? []).some((w) => workerHealth(w).live),
+    workers: (state ?? []).map((w) => ({ ...w, ...workerHealth(w) })),
     chats: [...chats.values()].sort((a, b) => (b.latest ?? '').localeCompare(a.latest ?? '')),
   })
 }
