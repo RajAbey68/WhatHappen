@@ -90,7 +90,7 @@ export function WhatsAppLiveSync({ selectedProject }: { selectedProject: Project
       })
       if (res.ok) {
         const data = await res.json()
-        alert(`Synced ${data.synced} messages from ${remoteJid}`)
+        alert(`Synced ${data.synced} messages from ${remoteJid}` + (data.remaining > 0 ? `. ${data.remaining} more waiting: press Sync again.` : '') + (data.parked > 0 ? ` ${data.parked} message(s) could not be copied and were set aside.` : ''))
         window.location.reload()
       } else {
         alert('Sync failed. The live worker may be offline — use zip upload instead.')

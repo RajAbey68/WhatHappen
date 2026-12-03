@@ -85,13 +85,43 @@ describe('R5 whatsapp-sync route scopes every query to the caller project', () =
     expect(tables.map((c) => c.table).sort()).toEqual(['whatsapp_live_buffer', 'whatsapp_sync_state'])
     for (const c of tables) expect(c.eq.project_id).toBe(PA)
   })
-  it('POST: the buffer read is filtered by project_id', async () => {
-    const { client, calls } = recordingClient([])
+  it('POST: the flush rpc is called with the caller project and chat', async () => {
+    const { client } = recordingClient([])
+    const rpc = jest.fn().mockResolvedValue({ data: [{ claimed: 0, inserted: 0, already_present: 0, failed: 0, remaining: 0 }], error: null })
+    ;(client as any).rpc = rpc
     const route = await loadRoute(client)
     const res = await route.POST({ headers: new Headers(), json: async () => ({ projectId: PA, remoteJid: 'j@g.us' }) } as any)
     expect(res.status).toBe(200)
-    const read = calls.find((c) => c.table === 'whatsapp_live_buffer')!
-    expect(read.eq.project_id).toBe(PA)
-    expect(read.eq.remote_jid).toBe('j@g.us')
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(rpc.mock.calls[0][0]).toBe('whatsapp_flush_buffer')
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_project_id: PA, p_remote_jid: 'j@g.us' })
+  })
+  describe('POST auth (flush path)', () => {
+    async function loadAuth(denied: any, bypass = false) {
+      jest.resetModules()
+      const { client } = recordingClient([])
+      const rpc = jest.fn().mockResolvedValue({ data: [{}], error: null })
+      ;(client as any).rpc = rpc
+      jest.doMock('@/lib/auth', () => ({ getServiceClient: () => client }))
+      jest.doMock('@/lib/api-auth', () => ({
+        PROJECT_TOKEN_HEADER: 'x-project-token', isAuthBypassed: () => bypass,
+        isValidProjectId: (v: unknown) => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v),
+        requireProjectAccess: async () => denied,
+      }))
+      return { route: await import('@/app/api/whatsapp-sync/route'), rpc }
+    }
+    const body = { projectId: PA, remoteJid: 'j@g.us' }
+    it('401 with no credential, and the flush never runs', async () => {
+      const { route, rpc } = await loadAuth(null)
+      const res = await route.POST({ headers: new Headers(), json: async () => body } as any)
+      expect(res.status).toBe(401)
+      expect(rpc).not.toHaveBeenCalled()
+    })
+    it('403 when project access is denied, and the flush never runs', async () => {
+      const { route, rpc } = await loadAuth({ status: 403, json: async () => ({}) })
+      const res: any = await route.POST({ headers: new Headers({ 'x-project-token': 't' }), json: async () => body } as any)
+      expect(res.status).toBe(403)
+      expect(rpc).not.toHaveBeenCalled()
+    })
   })
 })

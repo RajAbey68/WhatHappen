@@ -31,6 +31,8 @@ export type Harness = {
   admin: Client
   /** Fresh empty database; returns a connected superuser client. */
   newDb(name: string): Promise<Client>
+  /** Extra connection to an existing database (for overlapping-session tests). */
+  connectTo(name: string): Promise<Client>
   stop(): Promise<void>
 }
 
@@ -59,6 +61,11 @@ export async function startHarness(): Promise<Harness> {
     port, admin,
     async newDb(name: string) {
       await admin.query(`create database ${name}`)
+      const c = await connect(name)
+      clients.push(c)
+      return c
+    },
+    async connectTo(name: string) {
       const c = await connect(name)
       clients.push(c)
       return c
