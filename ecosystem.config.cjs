@@ -30,11 +30,12 @@ module.exports = {
         WHATSAPP_PHONE_NUMBER: "447359857860",
         // R6: outbound sending is OFF by default. Only the exact string "true" enables it.
         WHATHAPPEN_SEND_ENABLED: "false",
-        // Optional immediate-forward triple (all three or none; unset = buffer-only,
+        // R5: REQUIRED. The one project this worker feeds. The worker exits at boot without it.
+        // WHATHAPPEN_PROJECT_ID: "<target project uuid>",
+        // Optional immediate-forward pair (both or neither; unset = buffer-only,
         // dashboard Sync button flushes on demand):
         // WHATHAPPEN_WEBHOOK_URL: "http://127.0.0.1:3000/api/process-whatsapp-complete",
         // WHATHAPPEN_WEBHOOK_SECRET: "<from server env — never commit>",
-        // WHATHAPPEN_PROJECT_ID: "<target project uuid>",
       },
     },
   ],

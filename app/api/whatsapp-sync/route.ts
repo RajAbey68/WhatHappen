@@ -30,9 +30,12 @@ export async function GET(request: NextRequest) {
 
   const supabase = getServiceClient()
   const [{ data: state }, { data: recent }] = await Promise.all([
-    supabase.from('whatsapp_sync_state').select('session_id, phone, status, last_seen_at, groups, locked_out_until, updated_at'),
+    supabase.from('whatsapp_sync_state')
+      .select('session_id, phone, status, last_seen_at, groups, locked_out_until, updated_at')
+      .eq('project_id', projectId), // R5: never list other projects' workers
     supabase.from('whatsapp_live_buffer')
       .select('remote_jid, group_name, is_group, occurred_at')
+      .eq('project_id', projectId) // R5
       .order('occurred_at', { ascending: false })
       .limit(2000),
   ])
@@ -79,6 +82,7 @@ export async function POST(request: NextRequest) {
   const { data: rows, error: readErr } = await supabase
     .from('whatsapp_live_buffer')
     .select('message_id, sender_name, text, occurred_at, is_group, group_name')
+    .eq('project_id', projectId) // R5: only this project's buffered rows
     .eq('remote_jid', remoteJid)
     .order('occurred_at', { ascending: true })
     .limit(take)

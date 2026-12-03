@@ -14,8 +14,8 @@
  *
  * Env: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (required),
  *   BAILEYS_AUTH_DIR (default ./memory_data), WHATSAPP_PHONE_NUMBER,
- *   WHATHAPPEN_WEBHOOK_URL / WHATHAPPEN_WEBHOOK_SECRET / WHATHAPPEN_PROJECT_ID
- *   (optional immediate-forward triple — all three or none).
+ *   WHATHAPPEN_PROJECT_ID (REQUIRED, the one project this worker feeds),
+ *   WHATHAPPEN_WEBHOOK_URL / WHATHAPPEN_WEBHOOK_SECRET (optional immediate-forward pair — both or neither).
  *   WHATHAPPEN_SEND_ENABLED=true enables outbound sending (default OFF, exact "true" only).
  */
 import path from "node:path";
@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
 import { startOutboxDrain } from "../lib/whatsapp-live/outbox-drain.mjs";
+import { requireProjectId, bufferRow, BUFFER_CONFLICT, STATE_CONFLICT } from "../lib/whatsapp-live/worker-config.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.production") });
@@ -39,8 +40,10 @@ const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSessio
 
 const WEBHOOK_URL = process.env.WHATHAPPEN_WEBHOOK_URL;
 const WEBHOOK_SECRET = process.env.WHATHAPPEN_WEBHOOK_SECRET;
-const PROJECT_ID = process.env.WHATHAPPEN_PROJECT_ID;
-const FORWARD = Boolean(WEBHOOK_URL && WEBHOOK_SECRET && PROJECT_ID);
+// R5: required. One worker = one project. Throws (and the worker exits) if unset.
+let PROJECT_ID;
+try { PROJECT_ID = requireProjectId(); } catch (e) { console.error("[live-sync] Fatal:", e.message); process.exit(1); }
+const FORWARD = Boolean(WEBHOOK_URL && WEBHOOK_SECRET);
 
 const { BaileysSessionManager, FilePersistence } = await import("../../baileys-core/dist/index.js");
 
@@ -51,27 +54,23 @@ const manager = new BaileysSessionManager({
   defaultPhone: (process.env.WHATSAPP_PHONE_NUMBER || "94711730345").replace(/[^0-9]/g, ""),
   onLockout: async ({ sessionId, code, lockedOutUntil }) => {
     await supabase.from("whatsapp_sync_state").upsert({
-      session_id: sessionId, status: "need_manual_relink",
+      project_id: PROJECT_ID, session_id: sessionId, status: "need_manual_relink",
       locked_out_until: lockedOutUntil, updated_at: new Date().toISOString(),
-    }, { onConflict: "session_id" });
+    }, { onConflict: STATE_CONFLICT });
     console.error(`[live-sync] LOCKOUT ${sessionId} code=${code} until=${lockedOutUntil}`);
   },
 });
 
 manager.setMessageHandler(async (m) => {
   const messageId = `wa_${m.messageId}`;
-  const { error: bufErr } = await supabase.from("whatsapp_live_buffer").upsert({
-    message_id: messageId, session_id: m.sessionId, remote_jid: m.remoteJid,
-    sender_jid: m.senderJid, sender_name: m.senderName.slice(0, 256),
-    text: m.text.slice(0, 20000), occurred_at: m.timestampIso,
-    is_group: m.isGroup, group_name: m.groupName ?? null,
-  }, { onConflict: "message_id", ignoreDuplicates: true });
+  const { error: bufErr } = await supabase.from("whatsapp_live_buffer")
+    .upsert(bufferRow(PROJECT_ID, m), { onConflict: BUFFER_CONFLICT, ignoreDuplicates: true });
   if (bufErr) console.error("[live-sync] buffer upsert:", bufErr.message);
 
   await supabase.from("whatsapp_sync_state").upsert({
-    session_id: m.sessionId, status: "open",
+    project_id: PROJECT_ID, session_id: m.sessionId, status: "open",
     last_seen_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-  }, { onConflict: "session_id" });
+  }, { onConflict: STATE_CONFLICT });
 
   if (FORWARD) {
     try {
@@ -96,10 +95,10 @@ async function heartbeat() {
     const s = manager.getStatus();
     for (const sess of s.sessions) {
       await supabase.from("whatsapp_sync_state").upsert({
-        session_id: sess.id, phone: sess.phone, status: sess.status,
+        project_id: PROJECT_ID, session_id: sess.id, phone: sess.phone, status: sess.status,
         groups: manager.getGroups(sess.id).map((g) => ({ jid: g.jid, name: g.name, memberCount: g.memberCount })),
         updated_at: new Date().toISOString(),
-      }, { onConflict: "session_id" });
+      }, { onConflict: STATE_CONFLICT });
     }
   } catch (e) { console.error("[live-sync] heartbeat:", e.message); }
 }
@@ -110,5 +109,5 @@ process.on("SIGINT", () => process.exit(0));
 await manager.init();
 setInterval(heartbeat, 30_000);
 // R6: send path is OFF unless WHATHAPPEN_SEND_ENABLED === "true" (exact).
-const outboxTimer = startOutboxDrain({ supabase, manager });
+const outboxTimer = startOutboxDrain({ supabase, manager, projectId: PROJECT_ID });
 console.log("[live-sync] started. Forward:", FORWARD ? "on" : "buffer-only", "| Send:", outboxTimer ? "ENABLED" : "off");

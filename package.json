@@ -21,7 +21,8 @@
     "bench:remote": "node scripts/benchmark-hermes.mjs",
     "quality-gate": "bash scripts/quality-gate.sh",
     "prepare": "husky",
-    "test:mcp": "node --test tests/mcp/*.test.mjs"
+    "test:mcp": "node --test tests/mcp/*.test.mjs",
+    "test:db": "jest --forceExit __tests__/db __tests__/whatsapp-live"
   },
   "dependencies": {
     "@ai-sdk/openai": "^1.0.2",
@@ -98,6 +99,7 @@
     "@types/jest": "^30.0.0",
     "@types/jszip": "^3.4.0",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "@types/sentiment": "^5.0.4",
