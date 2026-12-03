@@ -2,7 +2,13 @@
   "name": "whatsapp-analyzer",
   "version": "1.0.1",
   "private": true,
-  "allowScripts": ["sharp", "@tailwindcss/oxide", "next", "esbuild", "turbo"],
+  "allowScripts": [
+    "sharp",
+    "@tailwindcss/oxide",
+    "next",
+    "esbuild",
+    "turbo"
+  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -15,7 +21,8 @@
     "bench:remote": "node scripts/benchmark-hermes.mjs",
     "quality-gate": "bash scripts/quality-gate.sh",
     "prepare": "husky",
-    "test:mcp": "node --test tests/mcp/*.test.mjs"
+    "test:mcp": "node --test tests/mcp/*.test.mjs",
+    "test:db": "jest --forceExit __tests__/db __tests__/whatsapp-live"
   },
   "dependencies": {
     "@ai-sdk/openai": "^1.0.2",
@@ -59,6 +66,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "csv-parse": "^6.1.0",
+    "dotenv": "^16.6.1",
     "firebase": "^10.7.1",
     "iconv-lite": "^0.6.3",
     "jszip": "^3.10.1",
@@ -81,8 +89,7 @@
     "typescript": "5.7.3",
     "uuid": "^11.1.0",
     "ws": "^8.21.3",
-    "zod": "^3.25.76",
-    "dotenv": "^16.6.1"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.15",
@@ -92,16 +99,19 @@
     "@types/jest": "^30.0.0",
     "@types/jszip": "^3.4.0",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "@types/sentiment": "^5.0.4",
     "@types/ws": "^8.18.1",
     "autoprefixer": "^10.0.1",
+    "embedded-postgres": "^17.12.0-beta.19",
     "eslint": "^8",
     "eslint-config-next": "14.2.25",
     "husky": "^9.1.7",
     "jest": "^30.4.2",
     "jest-environment-jsdom": "^30.4.1",
+    "pg": "^8.23.1",
     "postcss": "^8"
   },
   "engines": {
