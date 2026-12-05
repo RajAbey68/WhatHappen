@@ -91,6 +91,10 @@ jobs:
           fi
 
       - name: upload semgrep SARIF
+        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
+        # Not available on private free-plan repos -> never fail the gate on it; findings
+        # still gate through the scanner's own exit code.
+        continue-on-error: true
         if: always() && hashFiles('semgrep.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
@@ -136,7 +140,7 @@ jobs:
           fi
 
       - name: trivy (vuln, secret, misconfig)
-        uses: aquasecurity/trivy-action@0.32.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -148,6 +152,10 @@ jobs:
           ignore-unfixed: true
 
       - name: upload trivy SARIF
+        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
+        # Not available on private free-plan repos -> never fail the gate on it; findings
+        # still gate through the scanner's own exit code.
+        continue-on-error: true
         if: always() && hashFiles('trivy.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
