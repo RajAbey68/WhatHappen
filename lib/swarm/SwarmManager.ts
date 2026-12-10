@@ -1,4 +1,4 @@
-import { wrapUntrusted } from '../../../shared/ts/untrusted-text';
+import { wrapUntrusted } from './untrusted-text';
 import { generateWithFallback } from '../llm'
 import { AgentConfig } from '@/lib/types/agent'
 import { ReduceForensicSchema } from '@/lib/types/swarm'
