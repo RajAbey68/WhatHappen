@@ -200,6 +200,21 @@ describe('RAJ-782 — input validation happens before any write', () => {
     expect(mockState.inserted['sessions']).toBeUndefined()
   })
 
+  it('routes files above the 50 MiB Supabase limit to local processing (no session/object)', async () => {
+    // Production evidence: a 470 MB zip minted a signed URL, the PUT returned
+    // 400 EntityTooLarge and left an orphaned pending session. Large uploads now
+    // go straight to /api/process-file on the app server instead.
+    const res = await POST(ok({ fileSize: 60 * 1024 * 1024 }))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.uploadUrl).toBe(`/api/process-file?local=1&projectId=${PROJECT}`)
+    expect(body.local).toBe(true)
+    expect(body.provider).toBe('local')
+    expect(typeof body.sessionId).toBe('string')
+    expect(mockState.inserted['sessions']).toBeUndefined()
+    expect(mockState.inserted['media_objects']).toBeUndefined()
+  })
+
   it('rejects a disallowed extension with 415', async () => {
     const res = await POST(ok({ fileName: 'payload.exe' }))
     expect(res.status).toBe(415)

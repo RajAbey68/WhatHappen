@@ -26,9 +26,6 @@ yarn-error.log*
 .env*.local
 .env
 
-# Vercel
-.vercel
-
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
@@ -52,5 +49,18 @@ vendor/*/node_modules/
 # Local review and verification artifacts
 /work/
 
-# RAG vector data — generated artifact, not source
-data/
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Local credentials — never commit
+.env.local.patch
+
+# Local runtime state and ad-hoc review outputs
+/data.db
+/outputs/
+/test-output.txt
+
+# Cross-project symlinks resolved on the developer machine only
+/decision_provider
+/shared/
+.env*

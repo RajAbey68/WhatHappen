@@ -74,9 +74,22 @@ jest.mock('../../lib/auth', () => ({
       let filterCol = ''
       let filterVal = ''
       let updatePayload: any = null
+      let pendingResult: { data: any; error: any } | null = null
 
       const builder: any = {
-        select: (_cols?: string) => builder,
+        select: (cols?: string, opts?: any) => {
+          builder._cols = cols
+          if (opts?.count) {
+            builder.count = mockDb.messages.filter((m: any) => m.project_id === filterVal).length
+            builder.error = null
+          }
+          return builder
+        },
+        not: () => builder,
+        limit: () => {
+          builder._limit = 1
+          return builder
+        },
         eq: (col: string, val: string) => {
           filterCol = col
           filterVal = val
@@ -88,7 +101,14 @@ jest.mock('../../lib/auth', () => ({
           }
           return builder
         },
-        order: (_col: string, _opts?: any) => builder,
+        order: (col: string, opts?: any) => {
+          const rows = mockDb.messages
+            .filter((m: any) => m.project_id === filterVal && m[col] !== null && m[col] !== undefined)
+            .sort((a: any, b: any) =>
+              String(a[col]) < String(b[col]) ? (opts?.ascending ? -1 : 1) : String(a[col]) > String(b[col]) ? (opts?.ascending ? 1 : -1) : 0)
+          builder._data = rows
+          return builder
+        },
         delete: () => builder,
         update: (payload: any) => {
           updatePayload = payload
@@ -105,6 +125,33 @@ jest.mock('../../lib/auth', () => ({
             }
           }
           return { data: arr, error: null }
+        },
+        // Emulate PostgREST upsert(): honours onConflict + ignoreDuplicates so
+        // re-uploads converge instead of duplicating (mirrors messages, sources).
+        upsert: (records: any, opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
+          const arr = Array.isArray(records) ? records : [records]
+          const conflict = String(opts?.onConflict || '')
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean)
+          if (table === 'messages') {
+            for (const r of arr) {
+              const dupIdx = conflict.length
+                ? mockDb.messages.findIndex((m) => conflict.every((c) => m[c] !== undefined && m[c] === r[c]))
+                : -1
+              if (dupIdx >= 0) {
+                if (opts?.ignoreDuplicates) continue
+                mockDb.messages[dupIdx] = { ...mockDb.messages[dupIdx], ...r }
+              } else {
+                mockDb.messages.push(r)
+              }
+            }
+          }
+          pendingResult =
+            table === 'sources'
+              ? { data: arr.map((r: any) => ({ id: r.id || `src_${r.remote_jid}`, remote_jid: r.remote_jid })), error: null }
+              : { data: arr, error: null }
+          return builder
         },
         // Emulate realistic PostgREST .maybeSingle() behavior: returns null when 0 rows match
         maybeSingle: async () => {
@@ -152,10 +199,12 @@ jest.mock('../../lib/auth', () => ({
         },
         // Make builder awaitable/thenable
         then: (onfulfilled: any, onrejected: any) => {
-          return Promise.resolve({ data: null, error: null }).then(onfulfilled, onrejected)
+          const base: any = pendingResult || { data: builder._data ? builder._data.slice(0, builder._limit ?? undefined) : null, error: null }
+          if (builder.count !== undefined) base.count = builder.count
+          return Promise.resolve(base).then(onfulfilled, onrejected)
         },
         catch: (onrejected: any) => {
-          return Promise.resolve({ data: null, error: null }).catch(onrejected)
+          return Promise.resolve(pendingResult || { data: null, error: null }).catch(onrejected)
         },
       }
 
@@ -276,8 +325,8 @@ describe('PostgREST Resilience & Zero-Row Handling', () => {
         body: {
           projectId: VALID_PROJECT_ID,
           messages: [
-            { sender: 'Alice', message: 'Hello world', timestamp: '2024-01-01T10:00:00.000Z' },
-            { sender: 'Bob', message: 'Hi Alice', timestamp: '2024-01-01T10:01:00.000Z' },
+            { sender: 'Alice', message: 'Hello world', timestamp: '2024-01-01T10:00:00.000Z', source_key: 'file_import:test', source_name: 'test_chat.txt', conversation_id: 'conv_test' },
+            { sender: 'Bob', message: 'Hi Alice', timestamp: '2024-01-01T10:01:00.000Z', remote_jid: '123@g.us' },
           ],
           analysis: {
             participants: ['Alice', 'Bob'],
@@ -292,6 +341,12 @@ describe('PostgREST Resilience & Zero-Row Handling', () => {
       const compData = await compRes.json()
       expect(compData.success).toBe(true)
       expect(compData.messageCount).toBe(2)
+      // Provenance persisted for the trusted-backend archive.
+      expect(mockDb.messages).toHaveLength(2)
+      expect(mockDb.messages[0].source_id).toBeDefined()
+      expect(mockDb.messages[0].conversation_id).toBe('conv_test')
+      expect(mockDb.messages[0].conversation_id).toBe('conv_test')
+      expect(mockDb.messages[1].conversation_id).toBe('123@g.us')
 
       // 4. Verify messages were inserted into DB
       expect(mockDb.messages.length).toBe(2)

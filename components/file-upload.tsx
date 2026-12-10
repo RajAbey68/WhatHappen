@@ -9,6 +9,12 @@ import { Badge } from '@/components/ui/badge'
 import { Upload, File, CheckCircle, CheckCircle2, XCircle, Loader2, FileText, Archive, Code, Sparkles, Clock, Image as ImageIcon, Mic, Zap } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
 import { encryptText, encryptTextBatch } from '@/lib/crypto'
+import { messageLimitError } from '@/lib/import-limits'
+
+// Kept in sync with lib/import-limits.ts. Defined locally so the client bundle
+// never depends on a cross-module binding that can be missing in a stale chunk
+// (production error: "MAX_IMPORT_MESSAGES is not defined").
+const MAX_IMPORT_MESSAGES = 50_000
 import JSZip from 'jszip'
 import { AgentBuilder } from './agent-builder'
 import { AgentConfig } from '@/lib/types/agent'
@@ -421,7 +427,14 @@ export function FileUpload({ onFileProcessed, projectId, passphrase }: FileUploa
               })
 
               if (!uploadResponse.ok) {
-                throw new Error(`Direct upload to storage failed (${uploadResponse.status})`)
+                const detail = await uploadResponse.text().catch(() => '')
+                let reason = ''
+                try { reason = JSON.parse(detail)?.message || '' } catch { reason = detail.slice(0, 200) }
+                throw new Error(
+                  reason
+                    ? `Direct upload to storage failed (${uploadResponse.status}): ${reason}${uploadResponse.status === 400 && /exceeded the maximum/i.test(reason) ? '. Upload the chat .txt export or a file under 50 MB, or upgrade the Supabase plan.' : ''}`
+                    : `Direct upload to storage failed (${uploadResponse.status})`
+                )
               }
 
               setUploadedFiles(prev => 
@@ -430,13 +443,15 @@ export function FileUpload({ onFileProcessed, projectId, passphrase }: FileUploa
                 )
               )
 
-              fetch(`/api/process-file?sessionId=${sessionId}&projectId=${projectId}`, {
+              const triggerRes = await fetch(`/api/process-file?sessionId=${sessionId}&projectId=${projectId}`, {
                 method: 'POST',
                 // RAJ-747: keep the Supabase bearer and add the project token.
                 headers: { ...authHeader, ...(await projectAuthHeaders(projectId)) },
-              }).catch(err => {
-                console.error('Failed to trigger background processing:', err)
               })
+              if (!triggerRes.ok) {
+                const triggerErr = await triggerRes.json().catch(() => ({}))
+                throw new Error(triggerErr.error || `Processing failed to start (${triggerRes.status})`)
+              }
 
               let isDone = false
               let attempts = 0
@@ -568,6 +583,11 @@ export function FileUpload({ onFileProcessed, projectId, passphrase }: FileUploa
           }
         }
 
+        // Import size cap (loud failure, never silent truncation)
+        if ((resultData.messages || []).length > MAX_IMPORT_MESSAGES) {
+          throw new Error(messageLimitError((resultData.messages || []).length))
+        }
+
         // Encrypt messages if passphrase is provided (batch — derives key ONCE)
         let finalMessages = resultData.messages || []
         if (passphrase && finalMessages.length > 0) {
@@ -608,7 +628,9 @@ export function FileUpload({ onFileProcessed, projectId, passphrase }: FileUploa
             },
             body: JSON.stringify({
               projectId: projectId,
-              chatData: resultData,
+              // Never round-trip plaintext messages: chatData carries analysis
+              // only, messages carries the encrypted payload.
+              chatData: { ...resultData, messages: [] },
               messages: finalMessages
             }),
             signal,

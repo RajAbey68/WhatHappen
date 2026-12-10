@@ -21,6 +21,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceClient } from '@/lib/auth'
 import { isValidProjectId, safeParseTimestamp, isAuthBypassed } from '@/lib/api-auth'
+import { MAX_IMPORT_MESSAGES, messageLimitBody } from '@/lib/import-limits'
 
 // Batch size for Supabase inserts (PostgREST has practical row limits)
 const INSERT_BATCH_SIZE = 500
@@ -35,7 +36,7 @@ const MAX_MESSAGE_LENGTH = 20000
  */
 function sanitizeIncomingMessage(
   raw: any
-): { sender: string; message: string; timestamp: string } | null {
+): { sender: string; message: string; timestamp: string; remote_jid?: string; receiving_session_id?: string; is_group?: boolean; group_name?: string; message_id?: string; source_id?: string; conversation_id?: string; source_key?: string; source_name?: string } | null {
   if (!raw || typeof raw !== 'object') return null
   if (typeof raw.sender !== 'string' || raw.sender.length === 0) return null
   if (typeof raw.message !== 'string') return null
@@ -47,13 +48,39 @@ function sanitizeIncomingMessage(
     // Keep the original WhatsApp-format string when it isn't ISO-parseable,
     // but bound its length so it can't be used as an injection vector.
     timestamp: safeParseTimestamp(raw.timestamp) ?? String(raw.timestamp).slice(0, 64),
+    remote_jid: typeof raw.remote_jid === 'string' ? raw.remote_jid.slice(0, MAX_SENDER_LENGTH) : undefined,
+    receiving_session_id: typeof raw.receiving_session_id === 'string' ? raw.receiving_session_id.slice(0, MAX_SENDER_LENGTH) : undefined,
+    is_group: typeof raw.is_group === 'boolean' ? raw.is_group : undefined,
+    group_name: typeof raw.group_name === 'string' ? raw.group_name.slice(0, MAX_SENDER_LENGTH) : undefined,
+    message_id: typeof raw.message_id === 'string' && raw.message_id.length > 0 ? raw.message_id.slice(0, 128) : undefined,
+    source_key: typeof raw.source_key === 'string' && raw.source_key.length > 0 ? raw.source_key.slice(0, 256) : undefined,
+    source_name: typeof raw.source_name === 'string' && raw.source_name.length > 0 ? raw.source_name.slice(0, 256) : undefined,
+    conversation_id: typeof raw.conversation_id === 'string' && raw.conversation_id.length > 0 ? raw.conversation_id.slice(0, 128) : undefined,
   }
+}
+
+function deterministicMessageId(m: { sender: string; message: string; timestamp: string; remote_jid?: string }): string {
+  // Legacy file-upload path has no stable provider ID — hash the natural key so
+  // re-uploads upsert instead of duplicating (idempotent live + file ingest).
+  const { createHash } = require('crypto') as typeof import('crypto')
+  return 'legacy_' + createHash('sha256')
+    .update([m.sender, m.timestamp, m.remote_jid ?? '', m.message].join('|'))
+    .digest('hex')
+    .slice(0, 32)
 }
 
 export interface WhatsAppMessage {
   timestamp: string
   sender: string
   message: string
+  remote_jid?: string
+  receiving_session_id?: string
+  is_group?: boolean
+  group_name?: string
+  message_id?: string
+  source_key?: string
+  source_name?: string
+  conversation_id?: string
 }
 
 export interface ProcessingResult {
@@ -195,67 +222,103 @@ export async function processWhatsappCompletion(
       }
     }
 
+    if (messages.length > MAX_IMPORT_MESSAGES) {
+      return NextResponse.json(messageLimitBody(messages.length), { status: 422 })
+    }
+
     // Store messages in Supabase if present (batched insert to avoid PostgREST row limits)
     if (messages.length > 0) {
       const messagesToInsert = []
+      const sourcesToUpsert = new Map<string, any>()
+
       for (const message of messages) {
         const clean = sanitizeIncomingMessage(message)
         if (!clean) {
           return NextResponse.json({ error: 'Invalid message payload' }, { status: 400 })
         }
+        
+        if (clean.remote_jid) {
+          sourcesToUpsert.set(clean.remote_jid, {
+            project_id: projectId,
+            remote_jid: clean.remote_jid,
+            name: clean.group_name || null,
+            type: clean.is_group ? 'group' : 'dm'
+          })
+        }
+        if (clean.source_key) {
+          sourcesToUpsert.set(clean.source_key, {
+            project_id: projectId,
+            remote_jid: clean.source_key,
+            name: clean.source_name || null,
+            type: 'dm'
+          })
+        }
+
+        const messageId = clean.message_id ?? deterministicMessageId(clean)
+        const occurredAt = safeParseTimestamp(clean.timestamp) ?? null
         messagesToInsert.push({
           project_id: projectId,
           sender: clean.sender,
           message: clean.message,
           timestamp: clean.timestamp,
+          occurred_at: occurredAt,
           processed: true,
+          remote_jid: clean.remote_jid,
+          receiving_session_id: clean.receiving_session_id,
+          message_id: messageId,
+          // Provenance: the sources row is upserted below; source_id is
+          // resolved from sourceIdMap before the insert.
+          source_id: null as string | null,
+          _sourceKey: clean.source_key ?? null,
+          conversation_id: clean.conversation_id ?? clean.remote_jid ?? null,
         })
       }
 
-      // Insert in batches of INSERT_BATCH_SIZE
+      const sourceIdMap = new Map<string, string>()
+      if (sourcesToUpsert.size > 0) {
+        const { data: sourcesData, error: sourcesError } = await supabase
+          .from('sources')
+          .upsert(Array.from(sourcesToUpsert.values()), { onConflict: 'project_id, remote_jid' })
+          .select('id, remote_jid')
+        
+        if (sourcesError) throw sourcesError
+        if (sourcesData) {
+          for (const src of sourcesData) {
+            sourceIdMap.set(src.remote_jid, src.id)
+          }
+        }
+      }
+
+      for (const msg of messagesToInsert) {
+        if (msg.remote_jid && sourceIdMap.has(msg.remote_jid)) {
+          (msg as any).source_id = sourceIdMap.get(msg.remote_jid)
+        } else if ((msg as any)._sourceKey && sourceIdMap.has((msg as any)._sourceKey)) {
+          (msg as any).source_id = sourceIdMap.get((msg as any)._sourceKey)
+        }
+        delete (msg as any)._sourceKey
+      }
+
+      // Idempotent upsert in batches of INSERT_BATCH_SIZE — live Baileys sync
+      // and re-uploads converge instead of duplicating (unique project_id+message_id).
       for (let i = 0; i < messagesToInsert.length; i += INSERT_BATCH_SIZE) {
         const batch = messagesToInsert.slice(i, i + INSERT_BATCH_SIZE)
-        const { error: batchError } = await supabase.from('messages').insert(batch)
+        const { error: batchError } = await supabase
+          .from('messages')
+          .upsert(batch, { onConflict: 'project_id,message_id', ignoreDuplicates: true })
 
         if (batchError) throw batchError
       }
     }
 
-    // Update project with analysis
-    const totalMessagesCount = responsePayload.messageCount
-
-    let finalAnalysis = {
-      sentiment: dbAnalysis.sentiment,
-      keywords: dbAnalysis.keywords,
-      insights: dbAnalysis.insights,
-    }
-
-    if (dbAnalysis.keywords.length === 0 && dbAnalysis.insights.length === 0) {
-      const { data: existingProj } = await supabase
-        .from('projects')
-        .select('analysis')
-        .eq('id', projectId)
-        .maybeSingle()
-
-      if (
-        existingProj &&
-        existingProj.analysis &&
-        (existingProj.analysis as any).keywords?.length > 0
-      ) {
-        finalAnalysis = existingProj.analysis as any
+    // Update project metadata from the DATABASE (not the payload). Runs only for
+    // non-empty imports so an empty file cannot wipe counters/metadata.
+    if (messages.length > 0) {
+      const metaError = await recomputeProjectMetadata(supabase, projectId, dbAnalysis)
+      if (metaError) {
+        console.error('Failed to update project metadata:', metaError)
+        return NextResponse.json({ error: 'Failed to update project metadata' }, { status: 500 })
       }
     }
-
-    const { error: projectUpdateError } = await supabase
-      .from('projects')
-      .update({
-        message_count: totalMessagesCount,
-        participants: dbAnalysis.participants,
-        date_range: dbAnalysis.dateRange,
-        analysis: finalAnalysis,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', projectId)
 
     // Automatically invalidate stale vector cache and trigger background batch indexing
     try {
@@ -528,4 +591,101 @@ export function generateInsights(analysis: ProcessingResult): string[] {
   }
 
   return insights
+}
+
+/**
+ * Recompute project metadata from the database after an import.
+ * message_count is COUNT(*), date_range is the min/max non-null occurred_at
+ * (omitted when unavailable so the previous value is kept), and participants
+ * are merged case-insensitively. Returns an error message or null.
+ */
+export async function recomputeProjectMetadata(
+  supabase: any,
+  projectId: string,
+  dbAnalysis: { sentiment: any; keywords: string[]; insights: string[]; participants: string[] }
+): Promise<string | null> {
+  const { count: dbMessageCount, error: countError } = await supabase
+    .from('messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('project_id', projectId)
+
+  if (countError || typeof dbMessageCount !== 'number') {
+    return 'Failed to count messages'
+  }
+
+  const { data: firstOccurred, error: firstError } = await supabase
+    .from('messages')
+    .select('occurred_at')
+    .eq('project_id', projectId)
+    .not('occurred_at', 'is', null)
+    .order('occurred_at', { ascending: true })
+    .limit(1)
+
+  const { data: lastOccurred, error: lastError } = await supabase
+    .from('messages')
+    .select('occurred_at')
+    .eq('project_id', projectId)
+    .not('occurred_at', 'is', null)
+    .order('occurred_at', { ascending: false })
+    .limit(1)
+
+  if (firstError || lastError) {
+    return 'Failed to read date range'
+  }
+
+  const { data: existingProject, error: projectReadError } = await supabase
+    .from('projects')
+    .select('participants, analysis')
+    .eq('id', projectId)
+    .maybeSingle()
+
+  if (projectReadError) {
+    return 'Failed to read project metadata'
+  }
+
+  let finalAnalysis = {
+    sentiment: dbAnalysis.sentiment,
+    keywords: dbAnalysis.keywords,
+    insights: dbAnalysis.insights,
+  }
+  if (
+    dbAnalysis.keywords.length === 0 &&
+    dbAnalysis.insights.length === 0 &&
+    existingProject?.analysis &&
+    (existingProject.analysis as any).keywords?.length > 0
+  ) {
+    finalAnalysis = existingProject.analysis as any
+  }
+
+  const existingParticipants: string[] = Array.isArray(existingProject?.participants)
+    ? (existingProject?.participants as any[]).filter((p): p is string => typeof p === 'string')
+    : []
+  const participantMap = new Map<string, string>()
+  for (const name of [...existingParticipants, ...dbAnalysis.participants]) {
+    if (typeof name !== 'string') continue
+    const trimmed = name.trim()
+    if (!trimmed || trimmed.toLowerCase() === 'system') continue
+    const key = trimmed.toLowerCase()
+    if (!participantMap.has(key)) participantMap.set(key, trimmed)
+  }
+
+  const update: Record<string, unknown> = {
+    message_count: dbMessageCount,
+    participants: Array.from(participantMap.values()),
+    analysis: finalAnalysis,
+    updated_at: new Date().toISOString(),
+  }
+
+  const firstRow = Array.isArray(firstOccurred) ? firstOccurred[0] : firstOccurred
+  const lastRow = Array.isArray(lastOccurred) ? lastOccurred[0] : lastOccurred
+  if (firstRow?.occurred_at && lastRow?.occurred_at) {
+    update.date_range = { start: firstRow.occurred_at, end: lastRow.occurred_at }
+  }
+
+  const { error: projectUpdateError } = await supabase
+    .from('projects')
+    .update(update)
+    .eq('id', projectId)
+
+  return projectUpdateError ? 'Failed to update project metadata' : null
 }

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { ProjectSelector } from '@/components/project-selector'
 import { FileUpload } from '@/components/file-upload'
+import { WhatsAppLiveSync } from '@/components/whatsapp-live-sync'
 import { AIChatInterface } from '@/components/ai-chat-interface'
 import { DatabaseViewer } from '@/components/database-viewer'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -23,6 +24,7 @@ import {
   projectAuthHeaders,
 } from '@/lib/session-store'
 import { BottomSheet, BottomSheetContent, BottomSheetHeader, BottomSheetTitle } from '@/components/ui/bottom-sheet'
+import { BannerToast } from '@/components/ui/banner-toast'
 import { ReportViewerModal } from '@/components/report-viewer-modal'
 
 // Strip path separators / control chars and bound length so a project name
@@ -554,6 +556,11 @@ export default function Home() {
           <p className="text-lg sm:text-xl text-slate-400 max-w-3xl mx-auto leading-relaxed">
             Private WhatsApp archive analytics. Authorized backend services decrypt messages; AI clients receive the evidence you request.
           </p>
+          {/* TOS Compliance Banner — EGM P0 */}
+          <BannerToast
+            isVisible={true}
+            title="⚠️ WhatsApp Terms of Service Compliance"
+            message="WhatsApp automation via reverse-engineered protocols (Baileys) may result in number banning. Use responsibly. This app does not guarantee uninterrupted service. Keep your WhatsApp number's TOS compliance status monitored." />
         </div>
         
         {/* Project Selector */}
@@ -733,11 +740,12 @@ export default function Home() {
 
               {/* Upload & Process Tab */}
               <TabsContent value="upload" className="space-y-6">
-                <FileUpload 
+                <FileUpload
                   onFileProcessed={handleFileProcessed}
                   projectId={selectedProject.id}
                   passphrase={passphrase}
                 />
+                <WhatsAppLiveSync selectedProject={selectedProject} />
               </TabsContent>
 
               {/* Chat Reader Tab */}

@@ -4,7 +4,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
 // RAJ-748: fail loudly on missing configuration in runtime/tests, while allowing
-// static prerendering in CI/Vercel build environments where env vars are absent.
+// static prerendering in CI build environments where env vars are absent.
 const isNextBuild =
   process.env.NEXT_PHASE === 'phase-production-build' ||
   (process.env.NODE_ENV === 'production' && typeof window === 'undefined' && !supabaseUrl)

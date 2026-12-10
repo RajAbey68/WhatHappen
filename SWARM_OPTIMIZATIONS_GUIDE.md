@@ -13,7 +13,7 @@ The current codebase is robust but relies heavily on legacy, non-agentic analyti
 | :--- | :--- | :--- | :--- |
 | **Financial Analysis** | Regex-based matching of currency and keywords in `app/api/analyze-project/route.ts`. Brittle and misses contextual debts/loans. | **Forensic Analyst Expert Agent:** Infers sender intents, payment direction, ledger items, and tracks debts/agreements. | 📈 High precision. Avoids missing complex financial arrangements. |
 | **Sentiment Analysis** | Simple positive/negative word count array checks. Naive and fails on sarcasm or complex arguments. | **Relationship Mediator Expert Agent:** Maps argument timelines, emotional escalation scales, and communication dynamics. | 📈 Deep psychological context and sentiment tracing. |
-| **Parsing Scale** | Sequential, server-side parsing and database inserts. Risks Vercel timeouts (300s limit) for huge files. | **Parallel MapReduce Swarm:** Splices chat backups into chunks processed concurrently by lightweight parser subagents. | 🚀 Parallelizes token ingestion, eliminating serverless timeout risks. |
+| **Parsing Scale** | Sequential, server-side parsing and database inserts. Risks serverless timeouts (300s limit) for huge files. | **Parallel MapReduce Swarm:** Splices chat backups into chunks processed concurrently by lightweight parser subagents. | 🚀 Parallelizes token ingestion, eliminating serverless timeout risks. |
 | **Cost & Token Budget** | Queries OpenRouter or DeepSeek directly in single model sequences (`lib/llm.ts`). | **Mixture of Agents (MoA):** Free/cheap models do heavy parsing/classification; Anthropic Claude synthesizes final reports. | 📉 **~65% reduction** in flagship API costs, complying with the £250/mo limit. |
 
 ---

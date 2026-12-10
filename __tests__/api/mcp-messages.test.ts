@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { GET } from '../../app/api/mcp/[projectId]/messages/route'
+import { GET, revalidate, fetchCache } from '../../app/api/mcp/[projectId]/messages/route'
 import { issueProjectToken } from '../../lib/api-auth'
 const mockRpc = jest.fn()
 jest.mock('@/lib/auth', () => ({ getServiceClient: () => ({ rpc: mockRpc }), requireAuth: jest.fn() }))
@@ -11,6 +11,10 @@ const snapshot = (rows: any[], totalMessages = rows.length, revision = '7') => (
 const request = (query = '', token = issueProjectToken(projectId).token) => ({ url: `http://localhost/api/mcp/${projectId}/messages${query}`, headers: new Map([['x-project-token',token]]) }) as any
 beforeEach(() => { mockRpc.mockReset(); process.env.APP_SESSION_SECRET = 'synthetic-test'; delete process.env.APP_SESSION_VERSION })
 afterEach(() => { process.env = { ...original } })
+test('archive route is non-cacheable (fresh revision per request)', () => {
+ expect(revalidate).toBe(0)
+ expect(fetchCache).toBe('force-no-store')
+})
 test('requires token even in test environment; malformed limit denied before database', async () => {
  expect((await GET(request('', ''), {params:{projectId}})).status).toBe(401)
  expect((await GET(request('?limit=501'), {params:{projectId}})).status).toBe(400)

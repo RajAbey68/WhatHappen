@@ -46,6 +46,14 @@ import path from 'path'
 /** Hard ceiling on a single upload. */
 const MAX_FILE_BYTES = 500 * 1024 * 1024
 
+/**
+ * Supabase's plan-level per-object limit (50 MiB on the current plan) is the
+ * effective ceiling for direct-to-storage uploads, regardless of the bucket's
+ * own file_size_limit. Reject before minting a URL/session so failures are
+ * explicit and no orphaned pending session is left behind.
+ */
+const DIRECT_STORAGE_LIMIT_BYTES = Number(process.env.SUPABASE_MAX_UPLOAD_BYTES) || 50 * 1024 * 1024
+
 /** Fallback retention window when the project has no explicit setting. */
 const DEFAULT_ARCHIVE_DAYS = 7
 
@@ -101,6 +109,22 @@ export async function POST(request: NextRequest) {
   }
   if (fileSize > MAX_FILE_BYTES) {
     return json({ error: `File must be under ${MAX_FILE_BYTES / 1024 / 1024} MB` }, 413)
+  }
+  if (fileSize > DIRECT_STORAGE_LIMIT_BYTES) {
+    // The Supabase plan caps a single object at 50 MiB, but the application
+    // server has ample disk/RAM. Process these uploads locally instead of
+    // failing: the client POSTs the multipart file straight to
+    // /api/process-file (its isLocalFallback branch), no Storage object or
+    // session row is created, and the bytes never leave the Hermes host.
+    return json({
+      sessionId: uuidv4(),
+      uploadUrl: `/api/process-file?local=1&projectId=${projectId}`,
+      provider: 'local',
+      local: true,
+      note: 'Processed on the application server; no Supabase Storage object is created.',
+      limit: DIRECT_STORAGE_LIMIT_BYTES,
+      size: fileSize,
+    })
   }
 
   if (typeof fileName !== 'string' || fileName.length === 0) {

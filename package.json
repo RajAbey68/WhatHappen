@@ -2,6 +2,13 @@
   "name": "whatsapp-analyzer",
   "version": "1.0.1",
   "private": true,
+  "allowScripts": [
+    "sharp",
+    "@tailwindcss/oxide",
+    "next",
+    "esbuild",
+    "turbo"
+  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -14,7 +21,8 @@
     "bench:remote": "node scripts/benchmark-hermes.mjs",
     "quality-gate": "bash scripts/quality-gate.sh",
     "prepare": "husky",
-    "test:mcp": "node --test tests/mcp/*.test.mjs"
+    "test:mcp": "node --test tests/mcp/*.test.mjs",
+    "test:smoke": "node scripts/smoke-browser.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^1.0.2",
@@ -101,7 +109,8 @@
     "husky": "^9.1.7",
     "jest": "^30.4.2",
     "jest-environment-jsdom": "^30.4.1",
-    "postcss": "^8"
+    "postcss": "^8",
+    "playwright": "^1.65.1"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -27,6 +27,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') })
 import { createClient } from '@supabase/supabase-js'
 import { extractImageText } from '../lib/gemini-ocr'
 import { transcribeAudio, isAudioFile } from '../lib/audio-transcriber'
+import { decideClaim, splitStoragePath, missingObjectMessage } from '../lib/upload-readiness'
 import { BuzzClient, createUploadCompletedEvent, createChatReadyEvent } from '../lib/swarm/BuzzClient'
 
 // Fail fast on missing env instead of falling back to a hardcoded URL.
@@ -63,10 +64,46 @@ function computeSha256(buffer: Buffer): string {
 
 // ── 1. Process Pending Session (Fast Chat Parsing) ──────────────────────────
 
+/**
+ * Ask "are the bytes there yet?" without pulling them down.
+ * Listing is metadata-only, so a 470 MiB object costs nothing to check.
+ */
+interface ObjectProbe {
+  exists: boolean
+  error?: string
+}
+
+async function storageObjectExists(storagePath: string): Promise<ObjectProbe> {
+  const { dir, name } = splitStoragePath(storagePath)
+  const { data, error } = await supabase.storage.from(STORAGE_BUCKET).list(dir, {
+    limit: 100,
+    search: name,
+  })
+  if (error) return { exists: false, error: error.message }
+  return { exists: (data || []).some((o) => o.name === name) }
+}
+
+const STALE_CLAIM_MS = 30 * 60 * 1000
+
+async function reclaimStaleClaims() {
+  // A claimer that dies after setting 'processing' would otherwise wedge the
+  // session forever. `created_at` is the upload time and processing starts
+  // seconds later, so it is a safe proxy while `sessions` has no dedicated
+  // claim timestamp.
+  const cutoff = new Date(Date.now() - STALE_CLAIM_MS).toISOString()
+  const { error } = await supabase
+    .from('sessions')
+    .update({ processing_status: 'pending', processing_error: null })
+    .eq('processing_status', 'processing')
+    .lt('created_at', cutoff)
+  if (error) console.warn('[Hermes Ingest] stale-claim reclaim failed:', error.message)
+}
+
 async function processPendingSessions() {
   if (isShuttingDown) return
 
   try {
+    await reclaimStaleClaims()
     const { data: sessions, error } = await supabase
       .from('sessions')
       .select('*')
@@ -78,6 +115,50 @@ async function processPendingSessions() {
 
     for (const session of sessions) {
       if (isShuttingDown) break
+
+      // RAJ-upload-race: `pending` does NOT mean "bytes are present". upload-url
+      // creates the row before the browser PUTs, so claiming on `pending` alone
+      // made this worker stamp "Object not found" on uploads that were merely
+      // still in flight (or rejected by the storage size limit).
+      const probe = await storageObjectExists(session.storage_path)
+      if (probe.error) {
+        // A transient list error is not proof the object is absent. Wait and
+        // retry next tick instead of eventually failing a good upload.
+        console.warn(`[Hermes Ingest] Session ${session.id}: existence probe failed: ${probe.error}`)
+        continue
+      }
+      const ageMs = session.created_at
+        ? Date.now() - new Date(session.created_at).getTime()
+        : Number.NaN
+      const decision = decideClaim({ objectExists: probe.exists, ageMs })
+
+      if (decision === 'wait') {
+        // Upload still in flight (or not yet visible). Leave the row untouched.
+        continue
+      }
+
+      if (decision === 'fail') {
+        console.warn(
+          `[Hermes Ingest] Session ${session.id}: upload never arrived within the grace window; recording a truthful error`,
+        )
+        await supabase
+          .from('sessions')
+          .update({ processing_status: 'error', processing_error: missingObjectMessage(ageMs) })
+          .eq('id', session.id)
+          .eq('processing_status', 'pending')
+        // Best-effort terminal marker on the media row. The live table is known
+        // to have drifted from the migrations, so a missing column must not
+        // take the worker down.
+        const { error: mediaErr } = await supabase
+          .from('media_objects')
+          .update({ status: 'failed' })
+          .eq('storage_path', session.storage_path)
+        if (mediaErr) {
+          console.warn(`[Hermes Ingest] Could not mark media_objects failed for ${session.id}: ${mediaErr.message}`)
+        }
+        continue
+      }
+
       console.log(`[Hermes Ingest] Claiming session ${session.id} (${session.file_name})`)
 
       // Atomic claim: update to 'processing' only if still 'pending' to prevent race conditions
@@ -99,10 +180,16 @@ async function processPendingSessions() {
         .download(session.storage_path)
 
       if (dlError || !blob) {
-        console.error(`[Hermes Ingest] Download failed for session ${session.id}:`, dlError?.message)
+        console.error(
+          `[Hermes Ingest] Download failed for session ${session.id} despite the object being listed as present:`,
+          dlError?.message,
+        )
         await supabase
           .from('sessions')
-          .update({ processing_status: 'error', processing_error: `Download failed: ${dlError?.message}` })
+          .update({
+            processing_status: 'error',
+            processing_error: `Download failed after the object was listed as present: ${dlError?.message}`,
+          })
           .eq('id', session.id)
         continue
       }

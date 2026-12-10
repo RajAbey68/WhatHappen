@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { PROJECT_TOKEN_HEADER, requireProjectAccess, isAuthBypassed } from '@/lib/api-auth'
 import { processWhatsappCompletion } from '@/lib/processWhatsapp'
 
-// Allow up to 5 minutes for large file processing (requires Vercel Pro)
-export const maxDuration = 300
 
 /**
  * IN-APP browser entry point for WhatsApp upload completion.

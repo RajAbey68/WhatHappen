@@ -1,3 +1,4 @@
+import { wrapUntrusted } from '../../../shared/ts/untrusted-text';
 import { generateWithFallback } from '../llm'
 import { AgentConfig } from '@/lib/types/agent'
 import { ReduceForensicSchema } from '@/lib/types/swarm'
@@ -85,7 +86,7 @@ export class SwarmManager {
 Context: You are operating under ${this.config.jurisdiction} jurisdiction regulations, governed by ${this.config.regulator}.
 
 Chat Chunk #${index + 1}:
-${chunk.map(m => `[${m.timestamp}] ${m.sender}: ${m.message}`).join('\n')}`
+${wrapUntrusted(chunk.map(m => `[${m.timestamp}] ${m.sender}: ${m.message}`).join('\n'), 'WHATSAPP_CHUNK')}`
 
       return this.executeWithTimeout(async (signal) => {
         const response = await generateWithFallback([

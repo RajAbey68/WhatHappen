@@ -55,7 +55,7 @@ export function timingSafeEqualStr(a: unknown, b: unknown): boolean {
 // -----------------------------------------------------------------------------
 // Stateless challenge token (RAJ-747 production fix).
 //
-// Previously an in-memory Map — which fails on Vercel serverless when the
+// Previously an in-memory Map — which fails across serverless instances when the
 // challenge GET and token POST hit different instances. Now the challenge is
 // a self-contained signed token: the nonce IS the token, no server-side state
 // needed. Tamper-proof via HMAC-SHA256 keyed on WHATSAPP_PASSPHRASE_HASH.

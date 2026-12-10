@@ -5,8 +5,10 @@ export const maxDuration = 300
 
 import { NextRequest, NextResponse } from 'next/server'
 import path from 'path'
+import crypto from 'crypto'
 import { parse as csvParse } from 'csv-parse/sync'
 import { v4 as uuidv4 } from 'uuid'
+import { MAX_IMPORT_MESSAGES, messageLimitBody } from '@/lib/import-limits'
 import { getServiceClient } from '@/lib/auth'
 import { requireProjectAccess, isAuthBypassed } from '@/lib/api-auth'
 import { detectType, RateLimiter, type DetectedType } from '@asimov/ingest'
@@ -425,12 +427,24 @@ export async function POST(request: NextRequest) {
     }
 
     // Safety check: Limit file size to 10MB (larger files go through upload-url → GCS, unless sessionId fallback is present)
-    const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
+    // The browser's >50 MiB fallback posts the multipart file straight here
+    // (`?local=1`, authenticated by the project token) because the Supabase
+    // plan caps Storage objects at 50 MiB. Local fallback may use the full
+    // 500 MB upload ceiling; the plain stateless path keeps 10 MB.
+    const isLocalFallback = url.searchParams.get('local') === '1'
+    if (isLocalFallback && !effectiveProjectId) {
+      return NextResponse.json({ success: false, error: 'Local upload requires a project' }, { status: 400 })
+    }
+    if (isLocalFallback) {
+      const authError = await requireProjectAccess(request, effectiveProjectId as string)
+      if (authError) return authError
+    }
+    const MAX_FILE_SIZE = isLocalFallback ? 500 * 1024 * 1024 : 10 * 1024 * 1024
     if (!sessionId && file.size > MAX_FILE_SIZE) {
       return NextResponse.json(
         {
           success: false,
-          error: 'File size exceeds the 10MB limit'
+          error: isLocalFallback ? 'File size exceeds the 500MB limit' : 'File size exceeds the 10MB limit'
         },
         { status: 400 }
       )
@@ -786,6 +800,12 @@ export async function POST(request: NextRequest) {
       messages = parseWhatsAppChat(fileContent)
     }
     
+    // Import size cap: checked on the parsed chat before enrichment so oversized
+    // imports cannot silently truncate. Returns a loud 422 instead.
+    if (messages.length > MAX_IMPORT_MESSAGES) {
+      return NextResponse.json(messageLimitBody(messages.length), { status: 422 })
+    }
+
     // Enrich messages with both image OCR text and voice transcriptions
     const enrichedMessages = enrichMediaMessages(messages, ocrText, transcribedAudios)
     
@@ -796,6 +816,23 @@ export async function POST(request: NextRequest) {
     const fileId = uuidv4()
     const chatId = uuidv4()
 
+    // Stable provenance for the trusted-backend archive (MCP context tools).
+    // Derived from the uploaded file identity so re-uploads of the same export
+    // keep the same source/conversation ids.
+    const sourceFingerprint = crypto
+      .createHash('sha256')
+      .update(`${file.name}|${file.size}`)
+      .digest('hex')
+      .slice(0, 24)
+    // sources.id is a uuid owned by the backend; the route sends a stable text
+    // key and the completion upserts the sources row + resolves the uuid.
+    const sourceKey = `file_import:${sourceFingerprint}`
+    const conversationId = `conv_${crypto
+      .createHash('sha256')
+      .update(`${sourceKey}|${file.name}`)
+      .digest('hex')
+      .slice(0, 24)}`
+
     // Prepare standardized response format
     const result = {
       fileId,
@@ -805,7 +842,7 @@ export async function POST(request: NextRequest) {
       processedAt: new Date().toISOString(),
       totalMessages: enrichedMessages.length,
       participants: analysis.participants.map(name => ({ name })),
-      messages: enrichedMessages.slice(0, 100), // Return first 100 messages for preview
+      messages: enrichedMessages.map(({ sentiment, ...rest }: any) => ({ ...rest, source_key: sourceKey, source_name: file.name, conversation_id: conversationId })), // full payload, sentiment stripped, provenance stamped
       analysis,
       sentimentAnalysis: {
         byParticipant: analysis.messagesByParticipant,
@@ -961,12 +998,9 @@ export async function POST(request: NextRequest) {
         const { error: projUpdateErr } = await supabase
           .from('projects')
           .update({
-            message_count: enrichedMessages.length,
-            participants: analysis.participants,
-            date_range: {
-              start: analysis.dateRange.start.toISOString(),
-              end: analysis.dateRange.end.toISOString()
-            },
+            // message_count / participants / date_range are owned by the
+            // completion path (DB-derived). This legacy session path must not
+            // overwrite them while persisting no message rows.
             analysis: dbAnalysis,
             updated_at: new Date().toISOString()
           })

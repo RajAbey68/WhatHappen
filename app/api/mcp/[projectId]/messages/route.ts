@@ -4,6 +4,10 @@ import { isValidProjectId, verifyProjectToken, PROJECT_TOKEN_HEADER } from '@/li
 import { decryptArchiveField } from '@/lib/archive-decryption'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+// Archive pages must never be served from Next's route/data cache: new messages
+// change the revision and stale pages break cursor validation.
+export const revalidate = 0
+export const fetchCache = 'force-no-store'
 const headers = { 'Cache-Control': 'no-store' }
 const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers })
 

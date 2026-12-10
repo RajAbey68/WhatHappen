@@ -36,3 +36,35 @@ Run `npm run test:mcp`, `npm test -- --runInBand`, `npm run type-check`, and `np
 Deploy the tested commit, restart the application with its protected environment and verify authenticated archive pagination and a grounded chat answer. Capture the commit, archive revision, exact arguments and raw result for any reported metric. Compare repeated calls on the same revision. A browser page returning HTTP200 is insufficient verification. Keep Linear issues open for any unverified rollout or credential rotation.
 
 Rollback: restore the previous application commit and restart. Leave the additive migration in place; dropping it would break new MCP clients. Preserve the protected environment and archive encryption key throughout.
+
+
+## Deploy cache hygiene (required)
+
+The archive route is marked `revalidate = 0` and `fetchCache = 'force-no-store'`, but Next's on-disk
+`.next/cache` has previously served a stale archive page (old revision/total) after messages were
+imported. Every deploy and every post-import refresh MUST clear it:
+
+```bash
+cd /root/WhatHappen
+rm -rf .next/cache
+npm run build
+pm2 restart whathappen --update-env
+```
+
+Verify after deploy: `node scripts/whathappen-mcp.mjs` (stdio) or
+`curl -s -H "x-project-token: <token>" "http://127.0.0.1:3000/api/mcp/<projectId>/messages?limit=500"`
+— `revision`/`totalMessages` must match the live DB, and `?limit=1` must agree with `?limit=500`.
+
+
+## Browser smoke gate (standard)
+
+`npm run test:smoke` loads the production page in headless Chromium, unlocks the archive, uploads a
+tiny `chat.txt` through the real UI, asserts the completion API returns 200, deletes what it inserted,
+and fails on any `pageerror` / `ChunkLoadError` / `"X is not defined"` console error. It is pinned to
+the throwaway Test Project (`SMOKE_PROJECT_ID`) so production archives are never written.
+
+`scripts/verify-deploy.sh` runs it after every restart. Run it manually with:
+
+```bash
+cd /root/WhatHappen && npm run test:smoke
+```

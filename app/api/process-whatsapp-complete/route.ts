@@ -6,8 +6,6 @@ import {
 } from '@/lib/api-auth'
 import { processWhatsappCompletion } from '@/lib/processWhatsapp'
 
-// Allow up to 5 minutes for large file processing (requires Vercel Pro)
-export const maxDuration = 300
 
 /**
  * EXTERNAL webhook entry point.
