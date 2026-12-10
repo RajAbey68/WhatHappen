@@ -25,7 +25,7 @@ if (fs.existsSync(envPath)) {
 
 const TARGET_URL = process.env.WHATHAPPEN_API_URL || 'http://167.233.236.178:3000'
 const PROJECT_ID = process.env.WHATHAPPEN_PROJECT_ID || '7ba94f4c-fb4e-4ee4-bc90-19984c5a8b59'
-const PASSPHRASE_HASH = process.env.WHATSAPP_PASSPHRASE_HASH || '74fdebb706158a201a3dcbc3e6a2593dafa51cbbcb889c72952ec2dbc1312b14'
+const PASSPHRASE_HASH = process.env.WHATSAPP_PASSPHRASE_HASH
 
 console.log('\n🚀 Starting Remote Efficiency Benchmark')
 console.log(`🌐 Target:  ${TARGET_URL}`)
