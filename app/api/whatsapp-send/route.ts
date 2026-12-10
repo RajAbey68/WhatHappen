@@ -2,6 +2,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServiceClient } from '@/lib/auth'
 import { PROJECT_TOKEN_HEADER, isAuthBypassed, isValidProjectId, requireProjectAccess } from '@/lib/api-auth'
 import { MAX_OUTBOUND_CHARS, toJid } from '@/lib/whatsapp-live/jid'
+import { isSendEnabled } from '@/lib/whatsapp-live/send-gate.mjs'
+
+/** R6: fail-closed gate. Checked before anything else, on every method. */
+function sendDisabledResponse() {
+  return NextResponse.json(
+    { error: 'Outbound WhatsApp sending is disabled', enabled: false },
+    { status: 403 }
+  )
+}
 
 /**
  * POST { projectId, to, text } — queue an outbound task message on the sync
@@ -9,6 +18,7 @@ import { MAX_OUTBOUND_CHARS, toJid } from '@/lib/whatsapp-live/jid'
  * Rows wait safely when no session is open (worker only sends when connected).
  */
 export async function POST(request: NextRequest) {
+  if (!isSendEnabled()) return sendDisabledResponse()
   if (!isAuthBypassed() && !request.headers.has(PROJECT_TOKEN_HEADER) && !request.headers.get('authorization')?.startsWith('Bearer ')) {
     return NextResponse.json({ error: 'Unauthorized: missing project access token' }, { status: 401 })
   }
@@ -45,6 +55,7 @@ export async function POST(request: NextRequest) {
  * GET ?projectId= — recent outbox rows (pending counts + delivery state).
  */
 export async function GET(request: NextRequest) {
+  if (!isSendEnabled()) return sendDisabledResponse()
   const projectId = new URL(request.url).searchParams.get('projectId') ?? ''
   if (!isValidProjectId(projectId)) {
     return NextResponse.json({ error: 'Invalid projectId' }, { status: 400 })
