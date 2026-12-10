@@ -52,7 +52,12 @@ vendor/*/node_modules/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 
+<<<<<<< HEAD
 # Local credentials — never commit
+=======
+# Local credentials — never commit (live VERCEL_OIDC_TOKEN lands in .env.vercel.tmp)
+.env.vercel.tmp
+>>>>>>> origin/fix/mcp-completion
 .env.local.patch
 
 # Local runtime state and ad-hoc review outputs

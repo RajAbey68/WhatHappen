@@ -27,7 +27,7 @@ module.exports = {
         // UK work number. LK +94711730345 stays on WhatToDo (dual Baileys
         // sessions on one number cause login conflicts); UK trade +447733393956
         // is for partnership inquiries, not sync.
-        WHATSAPP_PHONE_NUMBER: "447733393956",
+        WHATSAPP_PHONE_NUMBER: "447359857860",
         // Optional immediate-forward triple (all three or none; unset = buffer-only,
         // dashboard Sync button flushes on demand):
         // WHATHAPPEN_WEBHOOK_URL: "http://127.0.0.1:3000/api/process-whatsapp-complete",
